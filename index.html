@@ -94,6 +94,7 @@ canvas{display:block;width:100%}
 .warnline{color:var(--warn);font-size:12.5px;margin-top:8px;min-height:18px}
 .offset{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--ink-2);flex-wrap:wrap}
 .offset input{width:84px}
+.jit{font-size:12.5px;color:var(--ink-2);margin-top:8px}
 .hint{font-size:12px;color:var(--ink-3);margin-top:6px}
 
 .tapes ol{list-style:none;margin:0;padding:0}
@@ -240,6 +241,14 @@ a.gbtn{justify-content:center}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
 }
+.spin{display:inline-block;width:.78em;height:.78em;border:2px solid rgba(20,24,29,.16);border-top-color:var(--ink);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-.08em}
+.recalc{position:relative;color:transparent!important}
+.recalc::after{content:"";position:absolute;left:0;top:50%;width:14px;height:14px;margin-top:-7px;border:2px solid rgba(20,24,29,.16);border-top-color:var(--ink);border-radius:50%;animation:spin .7s linear infinite}
+.recalc-soft{opacity:.2;transition:opacity .15s}
+.pop{animation:pop .5s cubic-bezier(.2,.75,.2,1) both}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pop{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.spin,.recalc::after{animation:spin 1.6s linear infinite!important}}
 </style>
 </head>
 <body>
@@ -272,7 +281,7 @@ a.gbtn{justify-content:center}
     <div class="seg" id="segCoin" role="group" aria-label="Market">
       <button data-v="BTC" aria-pressed="true">BTC</button><button data-v="ETH" aria-pressed="false">ETH</button><button data-v="SOL" aria-pressed="false">SOL</button>
     </div>
-    <div class="seg" id="segRegion" role="group" aria-label="Signal region">
+    <div class="seg" id="segRegion" role="group" aria-label="Signal region" title="Signal server region. Sets the lead applied to the Signal lane.">
       <button data-v="tokyo" aria-pressed="true">Tokyo 90 ms</button><button data-v="us" aria-pressed="false">US 110 ms</button>
     </div>
     <label class="sel" for="slow">Display speed
@@ -300,7 +309,7 @@ a.gbtn{justify-content:center}
     <div class="px" id="pubPx">--</div>
     <div class="diff" id="pubDiff">&nbsp;</div>
     <div class="kv"><span>Behind Signal by</span><span id="pubBehind">90 ms</span></div>
-    <div class="kv"><span>Your delay to this feed, p50 / p95</span><span id="pubDelay">--</span></div>
+    <div class="kv"><span>Your delay to this feed, p50 / p95 <small id="clkChip"></small></span><span id="pubDelay">--</span></div>
     <div class="kv"><span>Trades per second</span><span id="pubTps">--</span></div>
   </article>
 </section>
@@ -335,9 +344,10 @@ a.gbtn{justify-content:center}
       <div class="stat"><b id="lat95">--</b><span>p95 ms</span></div>
       <div class="stat"><b id="lat99">--</b><span>p99 ms</span></div>
     </div>
+    <p class="jit" id="latJit"></p>
     <div class="warnline" id="latWarn"></div>
-    <label class="offset" for="offset">My clock is ahead by <input type="number" id="offset" value="0" step="5"> ms</label>
-    <p class="hint">This delay includes any error in your computer clock. Sync it, or enter the offset you see on time.is.</p>
+    <div class="offset"><label for="offset">Local clock ahead by</label><input type="number" id="offset" step="5" placeholder="auto"><span>ms</span><button type="button" class="gbtn sm" id="autoBtn" hidden>Use auto</button></div>
+    <p class="hint" id="clkNote"></p>
   </article>
 </section>
 
@@ -422,7 +432,7 @@ a.gbtn{justify-content:center}
   <summary>How each number is calculated</summary>
   <ul>
     <li>Trades come from the Hyperliquid public WebSocket (trades channel for BTC, ETH, SOL). Nothing is simulated or stored on a server.</li>
-    <li>Your delay to the public feed is the time this page received a trade minus the exchange timestamp on that trade, minus the clock offset you enter.</li>
+    <li>Your delay to the public feed is the time this page received a trade minus the exchange timestamp on that trade, minus your clock error. The clock error is measured automatically against reference clocks (round trip time halved), or taken from the offset you enter.</li>
     <li>The Signal lane shows each trade when the public feed delivers it. The public lane shows it later by the lead you pick (and multiplied by the display speed if you slow it down). Slowing the display never changes the statistics.</li>
     <li>Price disagreement samples every 100 ms on exchange time. Signal sees a trade at its timestamp, the public feed sees it one lead later. The gap is the difference of the last prices each would show.</li>
     <li>Cost figures multiply the average, 95th percentile and largest gap by your order size. They show price uncertainty per order, not profit or loss.</li>
@@ -447,19 +457,19 @@ var COINS=['BTC','ETH','SOL'];
 var DEC={BTC:1,ETH:2,SOL:3};
 var REG={tokyo:{name:'Tokyo',lead:90},us:{name:'US',lead:110}};
 var RETAIN=360000, ROWS=12;
-var st={coin:'BTC',region:'tokyo',slow:1,offset:0,notional:250000,orders:200,share:10};
+var st={coin:'BTC',region:'tokyo',slow:1,offset:null,notional:250000,orders:200,share:10};
 
 try{
-  var saved=JSON.parse(localStorage.getItem('feedgap')||'{}');
+  var saved=JSON.parse(localStorage.getItem('feedgap2')||'{}');
   if(COINS.indexOf(saved.coin)>=0)st.coin=saved.coin;
   if(REG[saved.region])st.region=saved.region;
   if([1,5,20].indexOf(saved.slow)>=0)st.slow=saved.slow;
   if(isFinite(saved.notional)&&saved.notional>0)st.notional=saved.notional;
   if(isFinite(saved.orders)&&saved.orders>0)st.orders=saved.orders;
   if(isFinite(saved.share)&&saved.share>=1&&saved.share<=60)st.share=saved.share;
-  if(isFinite(saved.offset))st.offset=saved.offset;
+  if(typeof saved.offset==='number'&&isFinite(saved.offset))st.offset=saved.offset;
 }catch(e){}
-function persist(){try{localStorage.setItem('feedgap',JSON.stringify(st))}catch(e){}}
+function persist(){try{localStorage.setItem('feedgap2',JSON.stringify(st))}catch(e){}}
 
 var books={};
 COINS.forEach(function(c){
@@ -478,7 +488,7 @@ function hms(ms){var d=new Date(ms);return pad(d.getHours(),2)+':'+pad(d.getMinu
 function lead(){return REG[st.region].lead}
 function pct(sorted,q){if(!sorted.length)return NaN;var i=Math.min(sorted.length-1,Math.max(0,Math.ceil(q*sorted.length)-1));return sorted[i]}
 
-var ws=null,retries=0,retryTimer=null,lastMsg=0,everOpen=false;
+var ws=null,retries=0,retryTimer=null,lastMsg=0,everOpen=false,wsOpenAt=0;
 function setStatus(kind,text){var el=$('status');el.className='status '+kind;el.querySelector('span').textContent=text}
 function connect(){
   clearTimeout(retryTimer);
@@ -486,7 +496,7 @@ function connect(){
   try{ws=new WebSocket('wss://api.hyperliquid.xyz/ws')}catch(e){scheduleRetry();return}
   var mine=ws;
   ws.onopen=function(){
-    retries=0;everOpen=true;lastMsg=Date.now();$('banner').classList.remove('on');setStatus('live','Live');
+    retries=0;everOpen=true;wsOpenAt=performance.now();lastMsg=Date.now();$('banner').classList.remove('on');setStatus('live','Live');
     COINS.forEach(function(c){mine.send(JSON.stringify({method:'subscribe',subscription:{type:'trades',coin:c}}))});
   };
   ws.onmessage=function(ev){
@@ -520,7 +530,7 @@ function onTrades(arr){
     if(!(px>0)||!(T>0))continue;
     var o={coin:t.coin,T:T,P:px,Z:sz,S:t.side,A:P,W:W};
     b.tr.push(o);b.n++;
-    b.raw.push([P,W-T]);
+    if(P-wsOpenAt>3000)b.raw.push([P,W-T]);
     b.sigRows.unshift(o);if(b.sigRows.length>ROWS+2)b.sigRows.pop();
     b.pending.push(o);
     b.lastSig=o;
@@ -576,12 +586,20 @@ function analyse(b){
   var sorted=Float32Array.from(abs).sort();
   return {g:g,valid:valid,covered:valid*step/1000,diffPct:diff/valid*100,avg:sum/valid,p95:pct(sorted,0.95),max:sorted[sorted.length-1],ev:ev,step:step};
 }
+var clock={state:'syncing',ahead:0,err:0,n:0};
+function effOff(){
+  if(st.offset!=null)return st.offset;
+  return clock.state==='ok'?clock.ahead:null;
+}
 function delayStats(b){
-  var a=b.raw.map(function(r){return r[1]-st.offset}).sort(function(x,y){return x-y});
+  var a=b.raw.map(function(r){return r[1]}).sort(function(x,y){return x-y});
   if(a.length<5)return null;
-  var p50=pct(a,.5);
-  b.medDelay=p50;
-  return {p50:p50,p95:pct(a,.95),p99:pct(a,.99),n:a.length};
+  var m50=pct(a,.5),m95=pct(a,.95),m99=pct(a,.99);
+  b.medDelay=m50;
+  var off=effOff(),ready=off!==null;
+  if(!ready)off=0;
+  var span=performance.now()-b.raw[0][0];
+  return {ready:ready,warm:a.length<20,ready95:a.length>=40&&span>=20000,ready99:a.length>=100&&span>=30000,corr:off,p50:m50-off,p95:m95-off,p99:m99-off,jit:m95-m50,n:a.length};
 }
 function tps(b,now){
   var n=0,tr=b.tr;
@@ -688,15 +706,17 @@ function drawLat(b,ds){
   ctx.clearRect(0,0,W,H);ctx.font=FONT;ctx.textBaseline='middle';
   var r=b.raw;
   if(!ds||r.length<5){ctx.fillStyle=C.ink3;ctx.textAlign='center';ctx.fillText('Collecting trades',W/2,H/2);return}
+  if(!ds.ready){ctx.fillStyle=C.ink3;ctx.textAlign='center';ctx.fillText(clock.state==='syncing'?'Syncing your clock':'Clock not synced',W/2,H/2);return}
+  if(ds.warm){ctx.fillStyle=C.ink3;ctx.textAlign='center';ctx.fillText('Measuring, '+ds.n+' of 20 trades',W/2,H/2);return}
   var now=performance.now(),lo=Infinity,hi=-Infinity;
-  for(var i=0;i<r.length;i++){var v=r[i][1]-st.offset;if(v<lo)lo=v;if(v>hi)hi=v}
+  for(var i=0;i<r.length;i++){var v=r[i][1]-ds.corr;if(v<lo)lo=v;if(v>hi)hi=v}
   lo=Math.min(lo,0);hi=Math.max(hi,ds.p95*1.15,20);
   var padL=34,padB=4,padT=6,pw=W-padL-4,ph=H-padT-padB;
   function Y(v){return padT+ph*(1-(v-lo)/(hi-lo))}
   ctx.strokeStyle=C.lineSoft;ctx.lineWidth=1;ctx.fillStyle=C.ink3;ctx.textAlign='right';
   [lo,hi].forEach(function(v){var y=Y(v);ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-4,y);ctx.stroke();ctx.fillText(Math.round(v),padL-4,y)});
   ctx.fillStyle='rgba(123,133,145,.55)';
-  for(var k=0;k<r.length;k++){var x=padL+pw*(1-(now-r[k][0])/60000);ctx.fillRect(x,Y(r[k][1]-st.offset)-1,2,2)}
+  for(var k=0;k<r.length;k++){var x=padL+pw*(1-(now-r[k][0])/60000);ctx.fillRect(x,Y(r[k][1]-ds.corr)-1,2,2)}
   ctx.setLineDash([4,3]);ctx.strokeStyle=C.ink;ctx.beginPath();ctx.moveTo(padL,Y(ds.p50));ctx.lineTo(W-4,Y(ds.p50));ctx.stroke();ctx.setLineDash([]);
 }
 
@@ -767,6 +787,8 @@ function frame(){
 }
 
 function setTxt(id,v){var e=$(id);if(e.textContent!==v)e.textContent=v}
+var htmlCache={};
+function setHtml(id,h){if(htmlCache[id]===h)return;htmlCache[id]=h;$(id).innerHTML=h}
 function slowUpdate(){
   var now=performance.now(),b=books[st.coin],L=lead();
   var ds=delayStats(b),an=analyse(b);
@@ -774,14 +796,41 @@ function slowUpdate(){
   var t=tps(b,now);
   setTxt('sigTps',b.tr.length?t.toFixed(1):'--');setTxt('pubTps',b.tr.length?t.toFixed(1):'--');
   setTxt('sigLead',L+' ms');setTxt('pubBehind',(L*st.slow)+' ms'+(st.slow>1?' (display)':''));
+  var man=st.offset!=null;
+  setTxt('clkChip',man?'manual offset':clock.state==='ok'?'clock synced':clock.state==='syncing'?'syncing clock':'clock not synced');
+  var offIn=$('offset');
+  if(document.activeElement!==offIn){
+    var want=man?String(st.offset):(clock.state==='ok'?String(Math.round(clock.ahead)):'');
+    if(offIn.value!==want)offIn.value=want;
+  }
+  $('autoBtn').hidden=!man;
+  var cn;
+  if(man)cn='Manual offset in use. Press Use auto to go back to the detected value.';
+  else if(clock.state==='ok')cn='Detected automatically from '+clock.n+' time '+(clock.n===1?'source':'sources')+'. Your clock is about '+Math.abs(Math.round(clock.ahead))+' ms '+(clock.ahead>=0?'ahead of':'behind')+' real time, accurate to roughly '+Math.round(clock.err)+' ms.';
+  else if(clock.state==='syncing')cn='Reading reference clocks.';
+  else cn='No reference clock was reachable. Check time.is and enter your offset.';
+  setTxt('clkNote',cn);
+  var SPIN='<span class="spin" role="status" aria-label="Measuring"></span>';
+  var failed=clock.state==='failed'&&st.offset==null;
   if(ds){
-    setTxt('pubDelay',Math.round(ds.p50)+' / '+Math.round(ds.p95)+' ms');
-    setTxt('lat50',String(Math.round(ds.p50)));setTxt('lat95',String(Math.round(ds.p95)));setTxt('lat99',String(Math.round(ds.p99)));
+    var rdy=ds.ready&&!ds.warm,r95=rdy&&ds.ready95,r99=rdy&&ds.ready99;
+    var dash=failed?'--':SPIN,n50=Math.round(ds.p50),n95=Math.round(ds.p95);
+    setHtml('lat50',rdy?String(n50):dash);
+    setHtml('lat95',r95?String(n95):dash);
+    setHtml('lat99',r99?String(Math.round(ds.p99)):dash);
+    setHtml('pubDelay',rdy?n50+' / '+(r95?n95:SPIN)+' ms':(failed?'clock not synced':SPIN+' '+(ds.ready?'measuring':'syncing clock')));
+    setTxt('latJit',r95?'Jitter, p95 minus p50: '+Math.round(ds.jit)+' ms. This does not depend on your clock.':'');
     var w='';
-    if(ds.p50<0)w='Negative delay: your clock is ahead of the exchange by roughly '+Math.round(-ds.p50)+' ms. Enter it below.';
-    else if(ds.p50>600)w='Delay above 600 ms usually means a slow link or a clock that is behind. Check the offset below.';
+    if(rdy&&ds.p50<0)w='Negative delay means the clock correction is too large. Adjust the offset below.';
+    else if(rdy&&ds.p50>1000)w='A delay above 1 second after correction points to a slow connection or a wrong offset.';
+    else if(failed)w='Could not read a reference clock, so absolute delay is hidden. Enter your offset below to see it.';
     setTxt('latWarn',w);
-  }else{setTxt('pubDelay','--');setTxt('lat50','--');setTxt('lat95','--');setTxt('lat99','--');setTxt('latWarn','')}
+  }else{
+    var d2=failed?'--':SPIN;
+    setHtml('pubDelay',failed?'clock not synced':SPIN+' '+(clock.state==='syncing'?'syncing clock':'measuring'));
+    setHtml('lat50',d2);setHtml('lat95',d2);setHtml('lat99',d2);
+    setTxt('latJit','');setTxt('latWarn',failed?'Could not read a reference clock, so absolute delay is hidden. Enter your offset below to see it.':'');
+  }
   if(cur==='price-gap'){drawLat(b,ds);drawGap(an)}
   var span=an?(an.covered>=120?Math.round(an.covered/60*10)/10+' min':Math.round(an.covered)+' s'):'';
   if(an){
@@ -854,13 +903,27 @@ function onSettings(key){
   if(paused)setPaused(false);
   if(key==='region'){COINS.forEach(function(c){books[c].top=[];books[c].topKey=''})}
   lastKey='';slowUpdate();
+  if(key==='region'||key==='coin')recalc();
+}
+var RV=['sigLead','pubBehind','stDiff','stAvg','stMax','stEv','gapNow','cAvg','cAvgU','cP95','cP95U','cMax','cMaxU','w1','w2','w3'];
+var RT=['stDiffL','w1t','w2t','w3t','cDay','topBody'];
+var recalcT=0;
+function recalc(){
+  clearTimeout(recalcT);
+  var v=RV.map($),t=RT.map($);
+  v.forEach(function(e){e.classList.remove('pop');e.classList.add('recalc')});
+  t.forEach(function(e){e.classList.remove('pop');e.classList.add('recalc-soft')});
+  recalcT=setTimeout(function(){
+    v.forEach(function(e){e.classList.remove('recalc');void e.offsetWidth;e.classList.add('pop')});
+    t.forEach(function(e){e.classList.remove('recalc-soft');void e.offsetWidth;e.classList.add('pop')});
+  },650);
 }
 seg('segCoin','coin',String);
 seg('segRegion','region',String);
 $('slow').value=String(st.slow);
 $('slow').addEventListener('change',function(){st.slow=+this.value;persist();onSettings('slow')});
-$('offset').value=st.offset;
-$('offset').addEventListener('input',function(){var v=parseFloat(this.value);st.offset=isFinite(v)?v:0;persist();slowUpdate()});
+$('offset').addEventListener('input',function(){var v=parseFloat(this.value);st.offset=isFinite(v)?v:null;persist();slowUpdate()});
+$('autoBtn').addEventListener('click',function(){st.offset=null;persist();$('offset').value='';slowUpdate()});
 $('notional').value=st.notional;
 $('notional').addEventListener('input',function(){var v=parseFloat(this.value);if(v>0){st.notional=v;persist();slowUpdate()}});
 $('orders').value=st.orders;
@@ -959,6 +1022,45 @@ document.addEventListener('keydown',function(e){
   if(t==='INPUT'||t==='SELECT'||t==='TEXTAREA'||t==='BUTTON'||t==='A')return;
   e.preventDefault();setPaused(!paused);
 });
+
+var SOURCES=[
+  {get:function(){return fetch('https://api.hyperliquid.xyz/info',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'exchangeStatus'})}).then(function(r){return r.json()}).then(function(j){return +j.time})}},
+  {get:function(){return fetch('https://worldtimeapi.org/api/timezone/Etc/UTC',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){return isoMs(j.utc_datetime||j.datetime)})}},
+  {get:function(){return fetch('https://timeapi.io/api/time/current/zone?timeZone=UTC',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){return isoMs(j.dateTime)})}}
+];
+function isoMs(x){
+  var m=String(x).replace(/(\.\d{3})\d+/,'$1');
+  if(!/(Z|[+-]\d\d:?\d\d)$/.test(m))m+='Z';
+  var t=Date.parse(m);return isFinite(t)?t:NaN;
+}
+function nowMs(){return performance.timeOrigin+performance.now()}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms)})}
+async function probe(src){
+  var best=null;
+  for(var i=0;i<4;i++){
+    var t0=nowMs();
+    try{
+      var srv=await Promise.race([src.get(),sleep(4000).then(function(){throw 0})]);
+      var t1=nowMs();
+      if(isFinite(srv)){var smp={rtt:t1-t0,off:srv-(t0+t1)/2};if(!best||smp.rtt<best.rtt)best=smp}
+    }catch(e){}
+    await sleep(120);
+  }
+  return best;
+}
+async function syncClock(){
+  var res=(await Promise.all(SOURCES.map(probe))).filter(Boolean);
+  if(!res.length){if(clock.state!=='ok')clock.state='failed';return}
+  var offs=res.map(function(r){return r.off}).sort(function(a,b){return a-b});
+  var med=offs[Math.floor((offs.length-1)/2)];
+  var agree=res.filter(function(r){return Math.abs(r.off-med)<400});
+  if(!agree.length)agree=res;
+  agree.sort(function(a,b){return a.rtt-b.rtt});
+  clock.ahead=-agree[0].off;clock.err=agree[0].rtt/2;clock.n=agree.length;clock.state='ok';
+  slowUpdate();
+}
+syncClock();
+setInterval(syncClock,600000);
 
 show(location.hash.slice(1)||'overview',true);
 
