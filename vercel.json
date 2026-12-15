@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    { "source": "/(price-gap|tape|cost|why-speed)", "destination": "/index.html" }
+  ],
+  "redirects": [
+    { "source": "/overview", "destination": "/", "permanent": true }
+  ]
+}

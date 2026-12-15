@@ -964,6 +964,7 @@ function show(id,instant){
   [].forEach.call(navBtns,function(b){if(b.getAttribute('data-v')===id)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
   placeNav();
   setTxt('vTitle',TITLES[id]);setTxt('vSub',SUBS[id]);
+  document.title=id==='overview'?'Optimum Edge':TITLES[id]+' | Optimum Edge';
   var next=$('v-'+id);
   clearTimeout(swapT);
   if(shown===next){next.classList.remove('out');next.classList.add('in');return}
@@ -975,10 +976,29 @@ function show(id,instant){
   if(!shown||instant){swap()}
   else{shown.classList.remove('in');shown.classList.add('out');swapT=setTimeout(swap,170)}
 }
-function go(id){try{location.hash=id}catch(e){}show(id)}
+var PATHMODE=/^https?:$/.test(location.protocol);
+function pathFor(id){return id==='overview'?'/':'/'+id}
+function viewFromUrl(){
+  var h=location.hash.slice(1);
+  if(PATHMODE){
+    var pth=location.pathname.replace(/^\/+|\/+$/g,'');
+    if(VIEWS.indexOf(pth)>=0)return pth;
+    if(VIEWS.indexOf(h)>=0)return h;
+    return 'overview';
+  }
+  return VIEWS.indexOf(h)>=0?h:'overview';
+}
+function syncUrl(id,push){
+  if(!PATHMODE){if(push){try{location.hash=id}catch(e){}}return}
+  var want=pathFor(id);
+  if(location.pathname===want&&!location.hash)return;
+  try{history[push?'pushState':'replaceState']({v:id},'',want)}catch(e){}
+}
+function go(id){syncUrl(id,true);show(id)}
+window.addEventListener('popstate',function(){show(viewFromUrl())});
 nav.addEventListener('click',function(e){var b=e.target.closest('button');if(b)go(b.getAttribute('data-v'))});
 document.addEventListener('click',function(e){var b=e.target.closest('.step .gbtn');if(b)go(b.getAttribute('data-go'))});
-window.addEventListener('hashchange',function(){show(location.hash.slice(1))});
+window.addEventListener('hashchange',function(){if(!PATHMODE)show(location.hash.slice(1))});
 window.addEventListener('resize',function(){placers.forEach(function(f){f()});placeNav();slowUpdate()});
 window.addEventListener('load',function(){placers.forEach(function(f){f()});placeNav()});
 
@@ -1062,7 +1082,9 @@ async function syncClock(){
 syncClock();
 setInterval(syncClock,600000);
 
-show(location.hash.slice(1)||'overview',true);
+var v0=viewFromUrl();
+syncUrl(v0,false);
+show(v0,true);
 
 connect();
 requestAnimationFrame(frame);
